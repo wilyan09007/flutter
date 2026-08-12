@@ -149,13 +149,22 @@ class ImeSyncDeferringInsetsCallback {
 
       // Pre 15, the IME insets include the height of the navigation bar. If the app
       // isn't laid out behind the navigation bar, this causes the IME insets to be too large during
-      // the animation.  To fix this, we subtract the navigationBars bottom inset if the system UI
-      // flags for laying out behind the navigation bar aren't present.
+      // the animation.  To fix this, we subtract the navigationBars bottom inset if the app isn't
+      // laid out behind the navigation bar.
+      //
+      // The system UI flags only report that for the deprecated SystemUiMode.manual modes.
+      // SystemUiMode.edgeToEdge uses Window.setDecorFitsSystemWindows(false) and leaves the flags
+      // clear, so we also check whether a navigation bar inset survived to this view, which only
+      // happens when the decor view didn't consume it.
       int excludedInsets = 0;
       int systemUiFlags = view.getWindowSystemUiVisibility();
       if (Build.VERSION.SDK_INT < API_LEVELS.API_35) {
-        if ((systemUiFlags & View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION) == 0
-            && (systemUiFlags & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0) {
+        boolean laidOutBehindNavigationBar =
+            (systemUiFlags & View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION) != 0
+                || (systemUiFlags & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0
+                || (lastWindowInsets != null
+                    && lastWindowInsets.getInsets(WindowInsets.Type.navigationBars()).bottom > 0);
+        if (!laidOutBehindNavigationBar) {
           excludedInsets = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
         }
       }

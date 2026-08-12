@@ -2903,6 +2903,106 @@ public class TextInputPluginTest {
   @TargetApi(API_LEVELS.API_30)
   @Config(sdk = API_LEVELS.API_30)
   @SuppressWarnings("deprecation")
+  // getWindowSystemUiVisibility, SYSTEM_UI_FLAG_LAYOUT_STABLE.
+  // flutter#133074 tracks migration work.
+  public void ime_windowInsetsSync_edgeToEdge_includesNavigationBars() {
+    try (ActivityScenario<Activity> scenario = ActivityScenario.launch(Activity.class)) {
+      scenario.onActivity(
+          activity -> {
+            FlutterView testView = spy(new FlutterView(activity));
+            // SystemUiMode.edgeToEdge lays out behind the navigation bar without setting any of
+            // the system UI visibility flags, so they look the same here as a window that fits
+            // the system windows.
+            when(testView.getWindowSystemUiVisibility())
+                .thenReturn(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+
+            TextInputChannel textInputChannel = new TextInputChannel(mock(DartExecutor.class));
+            ScribeChannel scribeChannel = new ScribeChannel(mock(DartExecutor.class));
+            TextInputPlugin textInputPlugin =
+                new TextInputPlugin(
+                    testView,
+                    textInputChannel,
+                    scribeChannel,
+                    mock(PlatformViewsController.class),
+                    mock(PlatformViewsController2.class));
+            ImeSyncDeferringInsetsCallback imeSyncCallback = textInputPlugin.getImeSyncCallback();
+            FlutterEngine flutterEngine =
+                spy(new FlutterEngine(ctx, mockFlutterLoader, mockFlutterJni));
+            FlutterRenderer flutterRenderer = spy(new FlutterRenderer(mockFlutterJni));
+            when(flutterEngine.getRenderer()).thenReturn(flutterRenderer);
+            testView.attachToFlutterEngine(flutterEngine);
+
+            WindowInsetsAnimation animation = mock(WindowInsetsAnimation.class);
+            when(animation.getTypeMask()).thenReturn(WindowInsets.Type.ime());
+
+            List<WindowInsetsAnimation> animationList = new ArrayList();
+            animationList.add(animation);
+
+            ArgumentCaptor<FlutterRenderer.ViewportMetrics> viewportMetricsCaptor =
+                ArgumentCaptor.forClass(FlutterRenderer.ViewportMetrics.class);
+
+            WindowInsets.Builder builder = new WindowInsets.Builder();
+
+            // Set the initial insets and verify that they were set and the bottom view inset is
+            // correct
+            imeSyncCallback.getInsetsListener().onApplyWindowInsets(testView, builder.build());
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(0, viewportMetricsCaptor.getValue().viewInsetBottom);
+
+            // Call onPrepare and set the lastWindowInsets - these should be stored for the end of
+            // the
+            // animation instead of being applied immediately. The navigation bar inset reaches the
+            // view here, which is what marks this window as laid out behind the navigation bar.
+            imeSyncCallback.getAnimationCallback().onPrepare(animation);
+            builder.setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 100));
+            builder.setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 24));
+            imeSyncCallback.getInsetsListener().onApplyWindowInsets(testView, builder.build());
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(0, viewportMetricsCaptor.getValue().viewInsetBottom);
+
+            // Call onStart and apply new insets - these should be ignored completely
+            imeSyncCallback.getAnimationCallback().onStart(animation, null);
+            builder.setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 50));
+            builder.setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 24));
+            imeSyncCallback.getInsetsListener().onApplyWindowInsets(testView, builder.build());
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(0, viewportMetricsCaptor.getValue().viewInsetBottom);
+
+            // Progress the animation and ensure that the navigation bar insets have not been
+            // subtracted from the IME insets, so that the animated values converge on the settled
+            // one instead of jumping by the navigation bar height at the end
+            builder.setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 25));
+            builder.setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 24));
+            imeSyncCallback.getAnimationCallback().onProgress(builder.build(), animationList);
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(25, viewportMetricsCaptor.getValue().viewInsetBottom);
+
+            builder.setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 50));
+            builder.setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 24));
+            imeSyncCallback.getAnimationCallback().onProgress(builder.build(), animationList);
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(50, viewportMetricsCaptor.getValue().viewInsetBottom);
+
+            // End the animation and ensure that the bottom insets match the lastWindowInsets that
+            // we set
+            // during onPrepare
+            imeSyncCallback.getAnimationCallback().onEnd(animation);
+
+            verify(flutterRenderer, atLeast(1)).setViewportMetrics(viewportMetricsCaptor.capture());
+            assertEquals(100, viewportMetricsCaptor.getValue().viewInsetBottom);
+          });
+    }
+  }
+
+  @Test
+  @TargetApi(API_LEVELS.API_30)
+  @Config(sdk = API_LEVELS.API_30)
+  @SuppressWarnings("deprecation")
   // getWindowSystemUiVisibility, SYSTEM_UI_FLAG_LAYOUT_STABLE
   // flutter#133074 tracks migration work.
   public void lastWindowInsets_updatedOnSecondOnProgressCall() {
